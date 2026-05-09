@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Radar Interface</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        body { background: #000; overflow: hidden; font-family: 'Courier New', monospace; cursor: crosshair; }
+        canvas { display: block; position: fixed; top: 0; left: 0; width: 100%; height: 100%; }
+        .controls {
+            position: fixed; bottom: 20px; right: 20px;
+            background: rgba(0,0,0,0.85); border: 1px solid #0ff;
+            border-radius: 8px; padding: 12px 18px; z-index: 100;
+            color: #0ff; backdrop-filter: blur(5px);
+        }
+        button {
+            background: rgba(0,30,50,0.9); border: 1px solid #0ff;
+            color: #0ff; padding: 5px 12px; margin: 3px;
+            cursor: pointer; font-family: monospace; font-size: 11px;
+            border-radius: 4px; transition: 0.2s;
+        }
+        button:hover { background: #0ff; color: #000; box-shadow: 0 0 10px #0ff; }
+        .stats {
+            position: fixed; top: 20px; right: 20px;
+            background: rgba(0,0,0,0.7); border-right: 2px solid #0ff;
+            padding: 8px 15px; color: #0ff; font-size: 11px; z-index: 100;
+        }
+        .stats span { color: #fff; font-weight: bold; }
+        .instruction {
+            position: fixed; bottom: 20px; left: 20px;
+            background: rgba(0,0,0,0.6); padding: 6px 12px;
+            color: #0fa; font-size: 10px; border-left: 2px solid #0ff;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    
+<div class="controls">
+    <h4> DRONE COMMAND</h4>
+    <button id="deployBtn"> DEPLOY DRONE AT MOUSE</button>
+    <button id="clearBtn"> CLEAR THREATS</button>
+    <button id="scrambleBtn"> SCRAMBLE</button>
+</div>
+<div class="stats">
+    <div>✈ DRONES: <span id="droneCount">0</span></div>
+    <div>⚠ THREATS: <span id="threatCount">0</span></div>
+    <div>📡 SIGNAL: <span id="signalStr">100</span>%</div>
+</div>
+<canvas id="canvas"></canvas>
+<script>
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+let w = canvas.width = window.innerWidth;
+let h = canvas.height = window.innerHeight;
+let t = 0;
+
+// Mouse position for center target
+let mouseX = w / 2;
+let mouseY = h / 2;
+
+// Entities array
+let entities = [];
+let nextId = 1;
+
+window.addEventListener('resize', () => {
+    w = canvas.width = window.innerWidth;
+    h = canvas.height = window.innerHeight;
+    mouseX = w / 2;
+    mouseY = h / 2;
+});
+
+canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseX = (e.clientX - rect.left) * (canvas.width / rect.width);
+    mouseY = (e.clientY - rect.top) * (canvas.height / rect.height);
+    mouseX = Math.min(w - 20, Math.max(20, mouseX));
+    mouseY = Math.min(h - 20, Math.max(20, mouseY));
+});
+
+// Entity class
+class Entity {
+    constructor(id, type, x, y, vx, vy, name, threat = false) {
+        this.id = id; this.type = type; this.x = x; this.y = y;
+        this.vx = vx; this.vy = vy; this.name = name; this.threat = threat;
+        this.phase = Math.random() * Math.PI * 2;
+    }
+    
+    update() {
+        this.x += this.vx; this.y += this.vy;
+        if (this.x < 30) { this.x = 30; this.vx = -this.vx * 0.95; }
+        if (this.x > w - 30) { this.x = w - 30; this.vx = -this.vx * 0.95; }
+        if (this.y < 30) { this.y = 30; this.vy = -this.vy * 0.95; }
+        if (this.y > h - 30) { this.y = h - 30; this.vy = -this.vy * 0.95; }
+        
+        let maxSpeed = this.type === 'drone' ? 2.5 : 3.2;
+        this.vx = Math.min(maxSpeed, Math.max(-maxSpeed, this.vx));
+        this.vy = Math.min(maxSpeed, Math.max(-maxSpeed, this.vy));
+        
+        if (Math.random() < 0.02) {
+            this.vx += (Math.random() - 0.5) * 0.25;
+            this.vy += (Math.random() - 0.5) * 0.25;
+        }
+    }
+    
+    draw() {
+        const pulse = 5 + Math.sin(t * 0.15 + this.phase) * 2;
+        const color = this.type === 'drone' ? '#0ff' : (this.threat ? '#f44' : '#fa0');
+        const glow = this.type === 'drone' ? 'cyan' : (this.threat ? 'red' : 'orange');
+        
+        ctx.shadowBlur = 8; ctx.shadowColor = glow;
+        ctx.beginPath(); ctx.arc(this.x, this.y, pulse, 0, Math.PI * 2);
+        ctx.fillStyle = color + 'aa'; ctx.fill();
+        ctx.beginPath(); ctx.arc(this.x, this.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff'; ctx.fill();
+        
+        ctx.font = 'bold 9px monospace';
+        ctx.fillStyle = color;
+        ctx.fillText(this.name, this.x - 15, this.y - 10);
+        if (this.threat) { ctx.fillStyle = '#f44'; ctx.fillText('⚠', this.x + 10, this.y - 6); }
+        ctx.shadowBlur = 0;
+    }
+}
+
+// Drawing utilities
+function line(x1, y1, x2, y2, color, width = 1) {
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+}
+
+function circle(x, y, r, color, width = 1, fill = false) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    if (fill) { ctx.fillStyle = color; ctx.fill(); }
+    else { ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); }
+}
+
+function drawGrid() {
+    for (let x = 0; x < w; x += 50) line(x, 0, x, h, 'rgba(0,255,255,0.06)');
+    for (let y = 0; y < h; y += 50) line(0, y, w, y, 'rgba(0,255,255,0.06)');
+}
+
+function drawRadar(cx, cy) {
+  const radius = Math.min(250, w * 0.35, h * 0.35);
+  
+  for (let i = 1; i <= 4; i++) {
+    circle(cx, cy, radius * (i / 4), "rgba(0,255,255,0.25)", 1);
+  }
+  
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+    line(cx, cy, cx + Math.cos(a) * radius, cy + Math.sin(a) * radius, "rgba(0,255,255,0.12)", 0.8);
+  }
+  
+  const scanAngle = t * 0.012;
+  const x = cx + Math.cos(scanAngle) * radius;
+  const y = cy + Math.sin(scanAngle) * radius;
+  const gradient = ctx.createLinearGradient(cx, cy, x, y);
+  gradient.addColorStop(0, "rgba(0,255,255,0.8)");
+  gradient.addColorStop(1, "rgba(0,255,255,0)");
+  line(cx, cy, x, y, gradient, 3);
+  
+  // Draw all entities on radar
+  for (let ent of entities) {
+    const dx = ent.x - cx;
+    const dy = ent.y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist < radius) {
+      const angle = Math.atan2(dy, dx);
+      const rx = cx + Math.cos(angle) * dist;
+      const ry = cy + Math.sin(angle) * dist;
+      const blipSize = 4 + Math.sin(t * 0.2 + ent.phase) * 2;
+      const color = ent.type === 'drone' ? '#0ff' : (ent.threat ? '#f44' : '#fa0');
+      circle(rx, ry, blipSize, color, 0, true);
+    }
+  }
+  
+  circle(cx, cy, 6, "#0ff", 1, true);
+}
+
+function drawDataPanels() {
+    ctx.font = '11px monospace';
+    ctx.fillStyle = 'rgba(0,10,20,0.85)';
+    ctx.fillRect(20, 20, 250, 150);
+    ctx.strokeStyle = 'rgba(0,255,255,0.5)';
+    ctx.strokeRect(20, 20, 250, 150);
+    
+    const droneCount = entities.filter(e => e.type === 'drone').length;
+    const threatCount = entities.filter(e => e.threat).length;
+    const avgSpeed = entities.length ? (entities.reduce((s, e) => s + Math.hypot(e.vx, e.vy), 0) / entities.length).toFixed(1) : 0;
+    
+    ctx.fillStyle = '#0ff'; ctx.fillText('📡 SENSOR PAYLOAD', 30, 45);
+    ctx.fillStyle = '#8df'; ctx.fillText(`✈ ACTIVE DRONES: ${droneCount}`, 30, 70);
+    ctx.fillStyle = threatCount > 0 ? '#f66' : '#8f8'; ctx.fillText(`⚠ THREATS: ${threatCount}`, 30, 90);
+    ctx.fillStyle = '#6cf'; ctx.fillText(`⚡ AVG SPEED: ${avgSpeed} m/s`, 30, 110);
+    const signal = Math.max(20, 95 - threatCount * 8);
+    ctx.fillStyle = '#0ff'; ctx.fillText(`📶 SIGNAL: ${signal}%`, 30, 130);
+    
+    document.getElementById('droneCount').innerText = droneCount;
+    document.getElementById('threatCount').innerText = threatCount;
+    document.getElementById('signalStr').innerText = signal;
+}
+
+// MOVING CENTER TARGET - Follows mouse cursor
+function drawCenterTarget() {
+    const cx = mouseX, cy = mouseY;
+    const pulse = Math.sin(t * 0.12) * 10;
+    
+    ctx.shadowBlur = 15; ctx.shadowColor = '#0ff';
+    circle(cx, cy, 35 + pulse, 'rgba(0,255,255,0.7)', 2.5);
+    circle(cx, cy, 25 + pulse * 0.6, 'rgba(0,200,255,0.5)', 1.8);
+    
+    line(cx - 55, cy, cx - 22, cy, 'rgba(0,255,255,0.9)', 2.5);
+    line(cx + 22, cy, cx + 55, cy, 'rgba(0,255,255,0.9)', 2.5);
+    line(cx, cy - 55, cx, cy - 22, 'rgba(0,255,255,0.9)', 2.5);
+    line(cx, cy + 22, cx, cy + 55, 'rgba(0,255,255,0.9)', 2.5);
+    
+    circle(cx, cy, 5, '#fff', 0, true);
+    
+    for (let i = 0; i < 4; i++) {
+        const angle = t * 0.03 + i * Math.PI / 2;
+        const rx = cx + Math.cos(angle) * 18;
+        const ry = cy + Math.sin(angle) * 18;
+        circle(rx, ry, 3, '#0ff', 0, true);
+    }
+    
+    ctx.beginPath(); ctx.arc(cx, cy, 60, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(0,255,255,0.3)';
+    ctx.setLineDash([5, 8]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+}
+
+function drawCorners() {
+    const s = 70;
+    ctx.strokeStyle = 'rgba(0,255,255,0.8)'; ctx.lineWidth = 2.5;
+    line(20, 20, 20 + s, 20, ctx.strokeStyle);
+    line(20, 20, 20, 20 + s, ctx.strokeStyle);
+    line(w - 20, 20, w - 20 - s, 20, ctx.strokeStyle);
+    line(w - 20, 20, w - 20, 20 + s, ctx.strokeStyle);
+    line(20, h - 20, 20 + s, h - 20, ctx.strokeStyle);
+    line(20, h - 20, 20, h - 20 - s, ctx.strokeStyle);
+    line(w - 20, h - 20, w - 20 - s, h - 20, ctx.strokeStyle);
+    line(w - 20, h - 20, w - 20, h - 20 - s, ctx.strokeStyle);
+}
+
+// Deploy drone at mouse position
+function deployDroneAtCursor() {
+    const vx = (Math.random() - 0.5) * 2;
+    const vy = (Math.random() - 0.5) * 2;
+    entities.push(new Entity(nextId++, 'drone', mouseX, mouseY, vx, vy, `DRN-${nextId}`, false));
+    
+    // Visual feedback
+    ctx.fillStyle = 'rgba(0,255,255,0.3)';
+    ctx.fillRect(0, 0, w, h);
+}
+
+function updateSensorPayload() {
+    // Spawn random threats
+    if (entities.filter(e => e.threat).length < 8 && Math.random() < 0.015) {
+        const side = Math.floor(Math.random() * 4);
+        let x, y, vx, vy;
+        if (side === 0) { x = 20; y = Math.random() * h; vx = 1 + Math.random() * 2; vy = (Math.random() - 0.5) * 1.5; }
+        else if (side === 1) { x = w - 20; y = Math.random() * h; vx = -1 - Math.random() * 2; vy = (Math.random() - 0.5) * 1.5; }
+        else if (side === 2) { y = 20; x = Math.random() * w; vy = 1 + Math.random() * 2; vx = (Math.random() - 0.5) * 1.5; }
+        else { y = h - 20; x = Math.random() * w; vy = -1 - Math.random() * 2; vx = (Math.random() - 0.5) * 1.5; }
+        entities.push(new Entity(nextId++, 'threat', x, y, vx, vy, `HOSTILE-${nextId}`, true));
+    }
+    
+    // Update all entities
+    for (let i = 0; i < entities.length; i++) entities[i].update();
+    
+    // Drone vs Threat combat
+    for (let i = 0; i < entities.length; i++) {
+        if (entities[i].type === 'drone') {
+            for (let j = 0; j < entities.length; j++) {
+                if (entities[j].threat && Math.hypot(entities[i].x - entities[j].x, entities[i].y - entities[j].y) < 45) {
+                    entities.splice(j, 1);
+                    break;
+                }
+            }
+        }
+    }
+    
+    entities = entities.filter(e => e.x > -100 && e.x < w + 100 && e.y > -100 && e.y < h + 100);
+}
+
+function clearThreats() { entities = entities.filter(e => e.type !== 'threat'); }
+function scramble() {
+    for (let i = 0; i < 3; i++) {
+        const angle = (i * Math.PI * 2 / 3);
+        const x = mouseX + Math.cos(angle) * 50;
+        const y = mouseY + Math.sin(angle) * 50;
+        entities.push(new Entity(nextId++, 'drone', x, y, (Math.random() - 0.5) * 2.5, (Math.random() - 0.5) * 2.5, `SCRAM-${nextId}`, false));
+    }
+    for (let i = 0; i < 3; i++) {
+        entities.push(new Entity(nextId++, 'threat', mouseX + (Math.random() - 0.5) * 200, mouseY + (Math.random() - 0.5) * 200, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, `RAIDER-${nextId}`, true));
+    }
+}
+
+// Animation loop
+function animate() {
+    requestAnimationFrame(animate);
+    updateSensorPayload();
+    
+    ctx.fillStyle = 'rgba(0, 0, 8, 0.22)';
+    ctx.fillRect(0, 0, w, h);
+    
+    drawGrid();
+    drawRadar(w / 2, h / 2);
+    entities.forEach(e => e.draw());
+    drawDataPanels();
+    drawCorners();
+    drawCenterTarget(); // Follows mouse!
+    
+    t++;
+}
+
+// Event listeners
+document.getElementById('deployBtn').addEventListener('click', deployDroneAtCursor);
+document.getElementById('clearBtn').addEventListener('click', clearThreats);
+document.getElementById('scrambleBtn').addEventListener('click', scramble);
+
+// Initial drones
+setTimeout(() => { deployDroneAtCursor(); deployDroneAtCursor(); }, 500);
+
+animate();
+</script>
+</body>
+</html>
